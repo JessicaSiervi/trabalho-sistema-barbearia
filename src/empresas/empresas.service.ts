@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { CreateEmpresaDto } from './dto/create-empresa.dto.js';
 import { UpdateEmpresaDto } from './dto/update-empresa.dto.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -42,7 +42,7 @@ export class EmpresasService {
   async validarEmpresaAtiva(id: number) {
     const empresa = await this.findOne(id)
     if (empresa.ativa === false) {
-      throw new BadRequestException('Empresa inativa')
+      throw new ForbiddenException('Empresa inativa')
     }
 
     return empresa;
