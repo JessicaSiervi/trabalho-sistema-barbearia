@@ -1,11 +1,10 @@
 import { Type } from "class-transformer";
-import { IsInt, IsOptional, IsPositive, Matches } from 'class-validator';
+import { IsInt, IsOptional, Matches } from "class-validator";
 
 export class AgendaQueryDto {
     @Type(() => Number)
     @IsOptional()
     @IsInt()
-    @IsPositive()
     profissionalId?: number;
 
     @IsOptional()
@@ -16,7 +15,6 @@ export class AgendaQueryDto {
 
     @IsOptional()
     @IsInt()
-    @IsPositive()
     @Type(() => Number)
     clienteId?: number;
 

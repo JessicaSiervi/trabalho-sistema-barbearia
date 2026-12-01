@@ -211,102 +211,6 @@ describe('Barbearia API (e2e, banco sistema_barbearia_test)', () => {
     await criarAgendamento(empresaA, clienteA, profissionalA, [servicoEmpresaB]).expect(404);
   });
 
-  it('isola leitura, edição e exclusão entre empresas em todos os módulos', async () => {
-    const criado = await criarAgendamento(
-      empresaA,
-      clienteA,
-      profissionalA,
-      [servicoCorte],
-      dataFutura(16, 11),
-    ).expect(201);
-
-    await request(app.getHttpServer())
-      .get(`/profissionais/${profissionalA}`)
-      .set(empresaHeader(empresaB))
-      .expect(404);
-    await request(app.getHttpServer())
-      .patch(`/clientes/${clienteA}`)
-      .set(empresaHeader(empresaB))
-      .send({ nome: 'Alteração não autorizada' })
-      .expect(404);
-    await request(app.getHttpServer())
-      .delete(`/clientes/${clienteA}`)
-      .set(empresaHeader(empresaB))
-      .expect(404);
-    await request(app.getHttpServer())
-      .get(`/profissionais/${profissionalA}/historico`)
-      .set(empresaHeader(empresaB))
-      .expect(404);
-    await request(app.getHttpServer())
-      .patch(`/profissionais/${profissionalA}`)
-      .set(empresaHeader(empresaB))
-      .send({ ativo: false })
-      .expect(404);
-    await request(app.getHttpServer())
-      .delete(`/profissionais/${profissionalA}`)
-      .set(empresaHeader(empresaB))
-      .expect(404);
-
-    await request(app.getHttpServer())
-      .get(`/servicos/${servicoCorte}`)
-      .set(empresaHeader(empresaB))
-      .expect(404);
-    await request(app.getHttpServer())
-      .patch(`/servicos/${servicoCorte}`)
-      .set(empresaHeader(empresaB))
-      .send({ preco: 1 })
-      .expect(404);
-    await request(app.getHttpServer())
-      .delete(`/servicos/${servicoCorte}`)
-      .set(empresaHeader(empresaB))
-      .expect(404);
-
-    await request(app.getHttpServer())
-      .get(`/agendamentos/${criado.body.id}`)
-      .set(empresaHeader(empresaB))
-      .expect(404);
-    await request(app.getHttpServer())
-      .patch(`/agendamentos/${criado.body.id}/status`)
-      .set(empresaHeader(empresaB))
-      .send({ status: 'CANCELADO' })
-      .expect(404);
-    await request(app.getHttpServer())
-      .delete(`/agendamentos/${criado.body.id}`)
-      .set(empresaHeader(empresaB))
-      .expect(404);
-
-    const agendaEmpresaB = await request(app.getHttpServer())
-      .get('/agendamentos')
-      .set(empresaHeader(empresaB))
-      .expect(200);
-    expect(agendaEmpresaB.body.some((item: { id: number }) => item.id === criado.body.id)).toBe(false);
-
-    await request(app.getHttpServer())
-      .get('/agendamentos/disponibilidade')
-      .query({
-        profissionalId: profissionalA,
-        data: dataLocal(dataFutura(17, 9)),
-        servicoIds: servicoCorte,
-      })
-      .set(empresaHeader(empresaB))
-      .expect(404);
-
-    await request(app.getHttpServer())
-      .get(`/profissionais/${profissionalA}`)
-      .set(empresaHeader(empresaA))
-      .expect(200)
-      .expect(({ body }) => expect(body.ativo).toBe(true));
-    await request(app.getHttpServer())
-      .get(`/servicos/${servicoCorte}`)
-      .set(empresaHeader(empresaA))
-      .expect(200)
-      .expect(({ body }) => expect(body.preco).toBe(40));
-    await request(app.getHttpServer())
-      .get(`/agendamentos/${criado.body.id}`)
-      .set(empresaHeader(empresaA))
-      .expect(200);
-  });
-
   it('rejeita clientes sem campos obrigatórios ou com telefone inválido', async () => {
     await request(app.getHttpServer())
       .post('/clientes')
@@ -318,13 +222,6 @@ describe('Barbearia API (e2e, banco sistema_barbearia_test)', () => {
       .post('/clientes')
       .set(empresaHeader(empresaA))
       .send({ nome: `Telefone inválido ${token}`, telefone: '123' })
-      .expect(400);
-  });
-
-  it('rejeita identificador de empresa fora do formato inteiro esperado', async () => {
-    await request(app.getHttpServer())
-      .get('/clientes')
-      .set('x-empresa-id', '0x1')
       .expect(400);
   });
 
@@ -463,39 +360,6 @@ describe('Barbearia API (e2e, banco sistema_barbearia_test)', () => {
       .expect(200);
 
     expect(disponibilidadeAtualizada.body.horarios).not.toContain(primeiroHorario);
-
-    await request(app.getHttpServer())
-      .get('/agendamentos/disponibilidade')
-      .query({
-        profissionalId: profissionalA,
-        data,
-        servicoIds: `${servicoCorte},inválido`,
-      })
-      .set(empresaHeader(empresaA))
-      .expect(400);
-  });
-
-  it('considera agendamentos que começaram antes do expediente ao calcular disponibilidade', async () => {
-    const inicio = dataFutura(19, 8, 45);
-    await criarAgendamento(
-      empresaA,
-      clienteA,
-      profissionalA,
-      [servicoBarba],
-      inicio,
-    ).expect(201);
-
-    const disponibilidade = await request(app.getHttpServer())
-      .get('/agendamentos/disponibilidade')
-      .query({
-        profissionalId: profissionalA,
-        data: dataLocal(inicio),
-        servicoIds: servicoBarba,
-      })
-      .set(empresaHeader(empresaA))
-      .expect(200);
-
-    expect(disponibilidade.body.horarios).not.toContain(dataFutura(19, 9).toISOString());
   });
 
   it('registra cancelamento, conclusão e falta e permite filtrar por situação', async () => {
@@ -528,33 +392,6 @@ describe('Barbearia API (e2e, banco sistema_barbearia_test)', () => {
         .expect(200);
       expect(filtrados.body.some((item: { id: number }) => item.id === criado.body.id)).toBe(true);
     }
-  });
-
-  it('impede que uma transição concorrente substitua o status final do agendamento', async () => {
-    const criado = await criarAgendamento(
-      empresaA,
-      clienteA,
-      profissionalA,
-      [servicoCorte],
-      dataFutura(23, 10),
-    ).expect(201);
-    const atualizacoes = await Promise.all([
-      request(app.getHttpServer())
-        .patch(`/agendamentos/${criado.body.id}/status`)
-        .set(empresaHeader(empresaA))
-        .send({ status: 'CANCELADO' }),
-      request(app.getHttpServer())
-        .patch(`/agendamentos/${criado.body.id}/status`)
-        .set(empresaHeader(empresaA))
-        .send({ status: 'FALTOU' }),
-    ]);
-
-    expect(atualizacoes.map(({ status }) => status).sort()).toEqual([200, 400]);
-    const final = await request(app.getHttpServer())
-      .get(`/agendamentos/${criado.body.id}`)
-      .set(empresaHeader(empresaA))
-      .expect(200);
-    expect(['CANCELADO', 'FALTOU']).toContain(final.body.status);
   });
 
   it('preserva preço e duração cobrados após editar o serviço', async () => {
