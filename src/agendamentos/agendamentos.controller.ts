@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, Query, ParseIntPipe } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Post, Body, Patch, Param, Delete, Query, ParseIntPipe } from '@nestjs/common';
 import { AgendamentosService } from './agendamentos.service.js';
 import { CreateAgendamentoDto } from './dto/create-agendamento.dto.js';
 import { EmpresaId } from '../common/empresa-id.decorator.js';
@@ -27,7 +27,19 @@ export class AgendamentosController {
     @Query('data') data: string,
     @Query('servicoIds') servicoIds: string,
   ) {
-    const ids = servicoIds ? servicoIds.split(',').map(Number).filter(Number.isInteger) : [];
+    if (typeof data !== 'string' || !data) {
+      throw new BadRequestException('Informe a data no formato AAAA-MM-DD');
+    }
+    if (typeof servicoIds !== 'string' || !servicoIds) {
+      throw new BadRequestException('Informe ao menos um serviço');
+    }
+
+    const valores = servicoIds.split(',');
+    const ids = valores.map(Number);
+    if (valores.some((valor, index) => !/^[1-9]\d*$/.test(valor) || !Number.isSafeInteger(ids[index]))) {
+      throw new BadRequestException('servicoIds deve conter identificadores inteiros positivos separados por vírgula');
+    }
+
     return this.agendamentosService.disponibilidade(empresaId, profissionalId, data, ids);
   }
 

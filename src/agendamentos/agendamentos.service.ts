@@ -17,6 +17,25 @@ const DETALHES = {
   },
 };
 
+function parseDataLocal(data: string, campo: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) {
+    throw new BadRequestException(`${campo} deve estar no formato AAAA-MM-DD`);
+  }
+
+  const [ano, mes, dia] = data.split('-').map(Number);
+  const resultado = new Date(ano, mes - 1, dia);
+  if (
+    Number.isNaN(resultado.getTime())
+    || resultado.getFullYear() !== ano
+    || resultado.getMonth() !== mes - 1
+    || resultado.getDate() !== dia
+  ) {
+    throw new BadRequestException(`${campo} deve ser uma data válida`);
+  }
+
+  return resultado;
+}
+
 @Injectable()
 export class AgendamentosService {
   constructor(
@@ -89,16 +108,19 @@ export class AgendamentosService {
   async findAll(empresaId: number, query: AgendaQueryDto) {
     await this.empresas.validarEmpresaAtiva(empresaId);
 
-    const inicio = query.dataInicio
-      ? new Date(`${query.dataInicio}T00:00:00`)
-      : query.data
-        ? new Date(`${query.data}T00:00:00`)
-        : undefined;
-    const fim = query.dataFim
-      ? new Date(`${query.dataFim}T23:59:59.999`)
-      : query.data
-        ? new Date(`${query.data}T23:59:59.999`)
-        : undefined;
+    if (query.data && (query.dataInicio || query.dataFim)) {
+      throw new BadRequestException('Use data ou o intervalo dataInicio/dataFim, não ambos');
+    }
+
+    const dataInicio = query.dataInicio ?? query.data;
+    const dataFim = query.dataFim ?? query.data;
+    if (dataInicio && dataFim && dataInicio > dataFim) {
+      throw new BadRequestException('dataInicio deve ser anterior ou igual a dataFim');
+    }
+
+    const inicio = dataInicio ? parseDataLocal(dataInicio, 'dataInicio') : undefined;
+    const fim = dataFim ? parseDataLocal(dataFim, 'dataFim') : undefined;
+    fim?.setHours(23, 59, 59, 999);
 
     return this.prisma.agendamento.findMany({
       where: {
@@ -126,95 +148,111 @@ export class AgendamentosService {
   async update(empresaId: number, id: number, dto: UpdateAgendamentoDto) {
     await this.empresas.validarEmpresaAtiva(empresaId);
 
-    return this.prisma.$transaction(async (tx) => {
-      const atual = await tx.agendamento.findFirst({
-        where: { id, empresaId },
-        include: { servicos: true },
-      });
-      if (!atual) throw new NotFoundException('Agendamento não encontrado nesta empresa');
-      if (atual.status !== 'AGENDADO') {
-        throw new BadRequestException('Somente agendamentos pendentes podem ser editados');
-      }
-
-      const clienteId = dto.clienteId ?? atual.clienteId;
-      const profissionalId = dto.profissionalId ?? atual.profissionalId;
-
-      const cliente = await tx.cliente.findFirst({ where: { id: clienteId, empresaId } });
-      if (!cliente) throw new NotFoundException('Cliente não encontrado nesta empresa');
-
-      const profissional = await tx.profissional.findFirst({
-        where: { id: profissionalId, empresaId },
-      });
-      if (!profissional) throw new NotFoundException('Profissional não encontrado nesta empresa');
-      if (!profissional.ativo) throw new BadRequestException('Profissional inativo não recebe agendamentos');
-
-      let servicos;
-      if (dto.servicoIds) {
-        servicos = await tx.servico.findMany({
-          where: { id: { in: dto.servicoIds }, empresaId },
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const atual = await tx.agendamento.findFirst({
+          where: { id, empresaId },
+          include: { servicos: true },
         });
-        if (servicos.length !== dto.servicoIds.length) {
-          throw new NotFoundException('Um ou mais serviços não pertencem a esta empresa');
+        if (!atual) throw new NotFoundException('Agendamento não encontrado nesta empresa');
+        if (atual.status !== 'AGENDADO') {
+          throw new BadRequestException('Somente agendamentos pendentes podem ser editados');
         }
-        if (servicos.some((servico) => !servico.ativo)) {
-          throw new BadRequestException('Não é possível usar um serviço inativo');
-        }
-      } else {
-        servicos = await tx.servico.findMany({
-          where: { id: { in: atual.servicos.map((item) => item.servicoId) }, empresaId },
+
+        const clienteId = dto.clienteId ?? atual.clienteId;
+        const profissionalId = dto.profissionalId ?? atual.profissionalId;
+
+        const cliente = await tx.cliente.findFirst({ where: { id: clienteId, empresaId } });
+        if (!cliente) throw new NotFoundException('Cliente não encontrado nesta empresa');
+
+        const profissional = await tx.profissional.findFirst({
+          where: { id: profissionalId, empresaId },
         });
-      }
+        if (!profissional) throw new NotFoundException('Profissional não encontrado nesta empresa');
+        if (!profissional.ativo) throw new BadRequestException('Profissional inativo não recebe agendamentos');
 
-      const inicio = dto.inicio ? new Date(dto.inicio) : atual.inicio;
-      if (Number.isNaN(inicio.getTime()) || inicio <= new Date()) {
-        throw new BadRequestException('Informe uma data e horário futuros válidos');
-      }
-      const duracaoTotal = dto.servicoIds
-        ? servicos.reduce((total, servico) => total + servico.duracaoMin, 0)
-        : atual.servicos.reduce((total, item) => total + item.duracaoCobrada, 0);
-      const fim = new Date(inicio.getTime() + duracaoTotal * 60_000);
-      await this.validarConflito(tx, empresaId, profissionalId, inicio, fim, id);
+        let servicos;
+        if (dto.servicoIds) {
+          servicos = await tx.servico.findMany({
+            where: { id: { in: dto.servicoIds }, empresaId },
+          });
+          if (servicos.length !== dto.servicoIds.length) {
+            throw new NotFoundException('Um ou mais serviços não pertencem a esta empresa');
+          }
+          if (servicos.some((servico) => !servico.ativo)) {
+            throw new BadRequestException('Não é possível usar um serviço inativo');
+          }
+        } else {
+          servicos = await tx.servico.findMany({
+            where: { id: { in: atual.servicos.map((item) => item.servicoId) }, empresaId },
+          });
+        }
 
-      if (dto.servicoIds) {
-        await tx.agendamentoServico.deleteMany({ where: { agendamentoId: id } });
-      }
+        const inicio = dto.inicio ? new Date(dto.inicio) : atual.inicio;
+        if (Number.isNaN(inicio.getTime()) || inicio <= new Date()) {
+          throw new BadRequestException('Informe uma data e horário futuros válidos');
+        }
+        const duracaoTotal = dto.servicoIds
+          ? servicos.reduce((total, servico) => total + servico.duracaoMin, 0)
+          : atual.servicos.reduce((total, item) => total + item.duracaoCobrada, 0);
+        const fim = new Date(inicio.getTime() + duracaoTotal * 60_000);
+        await this.validarConflito(tx, empresaId, profissionalId, inicio, fim, id);
 
-      return tx.agendamento.update({
-        where: { id },
-        data: {
-          clienteId,
-          profissionalId,
-          inicio,
-          fim,
-          ...(dto.servicoIds ? {
-            servicos: {
-              create: servicos.map((servico) => ({
-                servicoId: servico.id,
-                precoCobrado: servico.preco,
-                nomeCobrado: servico.nome,
-                duracaoCobrada: servico.duracaoMin,
-              })),
-            },
-          } : {}),
-        },
-        include: DETALHES,
-      });
-    }, { isolationLevel: 'Serializable' });
+        if (dto.servicoIds) {
+          await tx.agendamentoServico.deleteMany({ where: { agendamentoId: id } });
+        }
+
+        return tx.agendamento.update({
+          where: { id, empresaId },
+          data: {
+            clienteId,
+            profissionalId,
+            inicio,
+            fim,
+            ...(dto.servicoIds ? {
+              servicos: {
+                create: servicos.map((servico) => ({
+                  servicoId: servico.id,
+                  precoCobrado: servico.preco,
+                  nomeCobrado: servico.nome,
+                  duracaoCobrada: servico.duracaoMin,
+                })),
+              },
+            } : {}),
+          },
+          include: DETALHES,
+        });
+      }, { isolationLevel: 'Serializable' });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+        throw new ConflictException('Este agendamento foi alterado durante a operação. Tente novamente.');
+      }
+      throw error;
+    }
   }
 
   async atualizarStatus(empresaId: number, id: number, dto: UpdateStatusDto) {
     await this.empresas.validarEmpresaAtiva(empresaId);
-    const atual = await this.prisma.agendamento.findFirst({ where: { id, empresaId } });
-    if (!atual) throw new NotFoundException('Agendamento não encontrado nesta empresa');
-    if (atual.status !== 'AGENDADO') {
+    const resultado = await this.prisma.agendamento.updateMany({
+      where: { id, empresaId, status: 'AGENDADO' },
+      data: { status: dto.status },
+    });
+
+    if (resultado.count === 0) {
+      const existe = await this.prisma.agendamento.findFirst({
+        where: { id, empresaId },
+        select: { id: true },
+      });
+      if (!existe) throw new NotFoundException('Agendamento não encontrado nesta empresa');
       throw new BadRequestException('Este agendamento já recebeu uma situação final');
     }
 
-    return this.prisma.agendamento.update({
-      where: { id },
-      data: { status: dto.status },
+    const atualizado = await this.prisma.agendamento.findFirst({
+      where: { id, empresaId },
       include: DETALHES,
     });
+    if (!atualizado) throw new NotFoundException('Agendamento não encontrado nesta empresa');
+    return atualizado;
   }
 
   async remove(empresaId: number, id: number) {
@@ -223,10 +261,24 @@ export class AgendamentosService {
 
   async disponibilidade(empresaId: number, profissionalId: number, data: string, servicoIds: number[]) {
     await this.empresas.validarEmpresaAtiva(empresaId);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) {
-      throw new BadRequestException('Data deve estar no formato AAAA-MM-DD');
+    if (!Number.isSafeInteger(profissionalId) || profissionalId <= 0) {
+      throw new BadRequestException('Informe um profissional válido');
     }
-    if (!servicoIds.length) throw new BadRequestException('Informe ao menos um serviço');
+    if (
+      !Array.isArray(servicoIds)
+      || !servicoIds.length
+      || servicoIds.some((id) => !Number.isSafeInteger(id) || id <= 0)
+      || new Set(servicoIds).size !== servicoIds.length
+    ) {
+      throw new BadRequestException('Informe uma lista válida de serviços');
+    }
+
+    const inicioDia = parseDataLocal(data, 'data');
+    const hoje = new Date();
+    hoje.setHours(0, 0, 0, 0);
+    if (inicioDia <= hoje) {
+      throw new BadRequestException('Selecione uma data futura válida');
+    }
 
     const profissional = await this.prisma.profissional.findFirst({
       where: { id: profissionalId, empresaId },
@@ -242,18 +294,17 @@ export class AgendamentosService {
     }
 
     const duracao = servicos.reduce((total, servico) => total + servico.duracaoMin, 0);
-    const inicioDia = new Date(`${data}T09:00:00`);
-    const fimDia = new Date(`${data}T18:00:00`);
-    if (Number.isNaN(inicioDia.getTime()) || inicioDia <= new Date()) {
-      throw new BadRequestException('Selecione uma data futura válida');
-    }
+    inicioDia.setHours(9, 0, 0, 0);
+    const fimDia = new Date(inicioDia);
+    fimDia.setHours(18, 0, 0, 0);
 
     const ocupados = await this.prisma.agendamento.findMany({
       where: {
         empresaId,
         profissionalId,
         status: 'AGENDADO',
-        inicio: { gte: inicioDia, lt: fimDia },
+        inicio: { lt: fimDia },
+        fim: { gt: inicioDia },
       },
       select: { inicio: true, fim: true },
       orderBy: { inicio: 'asc' },
@@ -302,7 +353,7 @@ export class AgendamentosService {
   }
 
   private async validarConflito(
-    tx: any,
+    tx: Prisma.TransactionClient,
     empresaId: number,
     profissionalId: number,
     inicio: Date,
