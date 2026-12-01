@@ -256,7 +256,13 @@ describe('seleção da empresa e navegação', () => {
     const sidebar = screen.getByRole('complementary');
     await user.click(screen.getByRole('button', { name: 'Abrir menu' }));
     expect(sidebar).toHaveClass('sidebar-open');
+    expect(screen.getByRole('button', { name: 'Abrir menu' })).toHaveAttribute('aria-expanded', 'true');
 
+    await user.keyboard('{Escape}');
+    expect(sidebar).not.toHaveClass('sidebar-open');
+    expect(screen.getByRole('button', { name: 'Abrir menu' })).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(screen.getByRole('button', { name: 'Abrir menu' }));
     await user.click(screen.getAllByRole('button', { name: 'Fechar menu' })[0]);
     expect(sidebar).not.toHaveClass('sidebar-open');
 
@@ -433,6 +439,38 @@ describe('agendamentos e integração de cabeçalho', () => {
     await user.click(screen.getByRole('button', { name: 'Confirmar agendamento' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Horário já ocupado.');
+  });
+
+  it('permite tentar novamente quando os serviços não carregam', async () => {
+    const user = userEvent.setup();
+    vi.mocked(servicosApi.list)
+      .mockRejectedValueOnce(erroHttp(500, 'Falha ao carregar serviços.'))
+      .mockResolvedValueOnce([servicoBarba, servicoCorte]);
+    selecionarEmpresa();
+    renderApp('/app/agendamentos');
+    await user.click(await screen.findByRole('button', { name: 'Novo agendamento' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falha ao carregar serviços.');
+    expect(screen.queryByText('Nenhum serviço cadastrado')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    expect(await screen.findByRole('checkbox', { name: /Barba/ })).toBeInTheDocument();
+    expect(servicosApi.list).toHaveBeenCalledTimes(2);
+  });
+
+  it('valida o intervalo de datas antes de consultar a agenda', async () => {
+    const user = userEvent.setup();
+    selecionarEmpresa();
+    renderApp('/app/agendamentos');
+    await screen.findByRole('heading', { name: 'Agendamentos' });
+    await waitFor(() => expect(agendamentosApi.list).toHaveBeenCalledOnce());
+
+    await user.type(screen.getByLabelText('De'), '2026-12-20');
+    await user.type(screen.getByLabelText('Até'), '2026-12-10');
+    await user.click(screen.getByRole('button', { name: 'Filtrar' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('A data inicial deve ser anterior ou igual à data final.');
+    expect(agendamentosApi.list).toHaveBeenCalledOnce();
   });
 
   it('envia a transição de status solicitada e protege a ação com confirmação', async () => {

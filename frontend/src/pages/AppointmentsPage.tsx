@@ -76,6 +76,11 @@ export function AppointmentsPage() {
 
   async function pesquisar(event: FormEvent) {
     event.preventDefault();
+    if (filtros.dataInicio && filtros.dataFim && filtros.dataInicio > filtros.dataFim) {
+      setError('A data inicial deve ser anterior ou igual à data final.');
+      return;
+    }
+    setError('');
     const query: AgendamentoFilters = {
       ...(filtros.dataInicio ? { dataInicio: filtros.dataInicio } : {}),
       ...(filtros.dataFim ? { dataFim: filtros.dataFim } : {}),
@@ -254,18 +259,28 @@ function AgendamentoForm({ item, clientes, profissionais, onClose, onSave }: {
   const [slot, setSlot] = useState(item?.inicio ?? '');
   const [duracaoDisponivel, setDuracaoDisponivel] = useState<number | null>(null);
   const [carregandoServicos, setCarregandoServicos] = useState(true);
+  const [erroServicos, setErroServicos] = useState('');
   const [carregandoSlots, setCarregandoSlots] = useState(false);
   const [erroDisponibilidade, setErroDisponibilidade] = useState('');
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
   const serviceKey = selecionados.join(',');
 
-  useEffect(() => {
-    servicosApi.list()
-      .then(setServicos)
-      .catch((cause: unknown) => setErro(apiErrorMessage(cause)))
-      .finally(() => setCarregandoServicos(false));
+  const carregarServicos = useCallback(async () => {
+    setCarregandoServicos(true);
+    setErroServicos('');
+    try {
+      setServicos(await servicosApi.list());
+    } catch (cause) {
+      setErroServicos(apiErrorMessage(cause));
+    } finally {
+      setCarregandoServicos(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void carregarServicos();
+  }, [carregarServicos]);
 
   useEffect(() => {
     if (!profissionalId || !data || !selecionados.length) {
@@ -366,7 +381,12 @@ function AgendamentoForm({ item, clientes, profissionais, onClose, onSave }: {
                 </label>
               ))}
             </div>
-          ) : <EmptyState title="Nenhum serviço cadastrado" />}
+          ) : erroServicos ? (
+            <div className="service-load-error">
+              <Feedback error={erroServicos} />
+              <button className="button button-secondary" type="button" onClick={() => void carregarServicos()}>Tentar novamente</button>
+            </div>
+          ) : <EmptyState title="Nenhum serviço cadastrado" detail="Cadastre um serviço antes de criar o agendamento." />}
         </fieldset>
 
         <div className="form-grid form-grid-slot">

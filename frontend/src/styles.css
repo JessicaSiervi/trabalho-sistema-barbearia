@@ -306,3 +306,54 @@ td strong { color: #344156; font-weight: 600; }
   .summary-note { flex: 1 1 100%; }
   .form-grid-slot { grid-template-columns: 1fr; }
 }
+
+body { line-height: 1.5; }
+.topbar { position: sticky; top: 0; z-index: 8; }
+.page-header h1 { font-size: clamp(23px, 2.2vw, 29px); }
+.page-header p { font-size: 13px; line-height: 1.55; }
+.button { min-height: 40px; font-size: 12px; }
+.icon-button { min-width: 36px; min-height: 36px; }
+.feedback { font-size: 12px; }
+.state-box { font-size: 12px; }
+.empty-state strong { font-size: 13px; }
+.empty-state span { line-height: 1.5; }
+.section-heading h2 { font-size: 14px; }
+.section-heading p { font-size: 11px; }
+.summary-note { font-size: 11px; }
+.upcoming-person strong, .pending-copy strong { font-size: 11px; }
+.upcoming-person small, .pending-copy small { font-size: 10px; }
+.table-toolbar { min-height: 70px; }
+.search-field { min-height: 40px; }
+.search-field input, .filter-field select, .filter-field input { font-size: 12px; }
+th { font-size: 10px; }
+td { font-size: 12px; }
+.table-subtext, .service-cell small { font-size: 10px; }
+.form-field { font-size: 12px; }
+.form-field input, .form-field select, .form-field textarea { min-height: 42px; font-size: 13px; }
+.form-field textarea { min-height: auto; }
+.form-hint, .inline-hint { font-size: 11px; line-height: 1.5; }
+.company-card { min-height: 96px; }
+.company-card-content strong { font-size: 13px; }
+.service-load-error { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 0; }
+.service-load-error .feedback { width: 100%; }
+.nav-link:focus-visible, .company-card:focus-visible { outline-offset: 3px; }
+
+@media (max-width: 700px) {
+  .page-content { padding-top: 20px; }
+  .page-header p { max-width: 52ch; }
+  .table-toolbar { gap: 8px; }
+  .appointment-filters { gap: 12px; }
+  .form-stack { gap: 16px; }
+  .modal-actions { padding-right: 16px; padding-left: 16px; }
+}
+
+@media (max-width: 420px) {
+  .page-content { padding-right: 12px; padding-left: 12px; }
+  .metric-label { min-height: 0; }
+  .modal-backdrop { padding-top: 16px; }
+  .form-stack { padding: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   CalendarDays,
@@ -26,6 +26,15 @@ export function MainLayout() {
   const navigate = useNavigate();
   const [menuAberto, setMenuAberto] = useState(false);
 
+  useEffect(() => {
+    if (!menuAberto) return;
+    function fecharComEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape') setMenuAberto(false);
+    }
+    window.addEventListener('keydown', fecharComEscape);
+    return () => window.removeEventListener('keydown', fecharComEscape);
+  }, [menuAberto]);
+
   function alterarEmpresa() {
     trocarEmpresa();
     navigate('/');
@@ -33,7 +42,7 @@ export function MainLayout() {
 
   return (
     <div className="app-shell">
-      <button className="mobile-menu-button" onClick={() => setMenuAberto(true)} aria-label="Abrir menu">
+      <button className="mobile-menu-button" onClick={() => setMenuAberto(true)} aria-label="Abrir menu" aria-expanded={menuAberto}>
         <Menu size={21} />
       </button>
       {menuAberto && <button className="sidebar-scrim" onClick={() => setMenuAberto(false)} aria-label="Fechar menu" />}
