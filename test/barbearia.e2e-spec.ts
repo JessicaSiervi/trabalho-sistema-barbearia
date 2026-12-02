@@ -1,12 +1,11 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 
 describe('Barbearia API (e2e, banco sistema_barbearia_test)', () => {
-  let app: INestApplication<App>;
+  let app: INestApplication;
   let prisma: PrismaService;
   let empresaA: number;
   let empresaB: number;
@@ -184,6 +183,39 @@ describe('Barbearia API (e2e, banco sistema_barbearia_test)', () => {
       .expect(({ body }) => expect(body.nome).toBe(`Cliente Editado ${token}`));
   });
 
+  it('exclui clientes sem histórico e preserva clientes com agendamentos', async () => {
+    const clienteSemHistorico = await request(app.getHttpServer())
+      .post('/clientes')
+      .set(empresaHeader(empresaA))
+      .send({ nome: `Cliente Removível ${token}`, telefone: `${telefoneBase}004` })
+      .expect(201);
+    await request(app.getHttpServer())
+      .delete(`/clientes/${clienteSemHistorico.body.id}`)
+      .set(empresaHeader(empresaA))
+      .expect(200);
+    await request(app.getHttpServer())
+      .get(`/clientes/${clienteSemHistorico.body.id}`)
+      .set(empresaHeader(empresaA))
+      .expect(404);
+
+    const clienteComHistorico = await request(app.getHttpServer())
+      .post('/clientes')
+      .set(empresaHeader(empresaA))
+      .send({ nome: `Cliente Histórico ${token}`, telefone: `${telefoneBase}005` })
+      .expect(201);
+    await criarAgendamento(
+      empresaA,
+      clienteComHistorico.body.id,
+      profissionalA,
+      [servicoCorte],
+      dataFutura(28, 10),
+    ).expect(201);
+    await request(app.getHttpServer())
+      .delete(`/clientes/${clienteComHistorico.body.id}`)
+      .set(empresaHeader(empresaA))
+      .expect(409);
+  });
+
   it('impede clientes duplicados pelo telefone na mesma empresa', async () => {
     await request(app.getHttpServer())
       .post('/clientes')
@@ -345,6 +377,52 @@ describe('Barbearia API (e2e, banco sistema_barbearia_test)', () => {
     await criarAgendamento(empresaA, clienteA, criado.body.id, [servicoCorte]).expect(400);
   });
 
+  it('edita profissionais, consulta histórico e protege exclusões com histórico', async () => {
+    const profissionalRemovivel = await request(app.getHttpServer())
+      .post('/profissionais')
+      .set(empresaHeader(empresaA))
+      .send({ nome: `Profissional Editável ${token}` })
+      .expect(201);
+    await request(app.getHttpServer())
+      .patch(`/profissionais/${profissionalRemovivel.body.id}`)
+      .set(empresaHeader(empresaA))
+      .send({ nome: `Profissional Atualizado ${token}` })
+      .expect(200)
+      .expect(({ body }) => expect(body.nome).toBe(`Profissional Atualizado ${token}`));
+    await request(app.getHttpServer())
+      .get(`/profissionais/${profissionalRemovivel.body.id}/historico`)
+      .set(empresaHeader(empresaA))
+      .expect(200)
+      .expect(({ body }) => expect(body).toEqual([]));
+    await request(app.getHttpServer())
+      .delete(`/profissionais/${profissionalRemovivel.body.id}`)
+      .set(empresaHeader(empresaA))
+      .expect(200);
+
+    const profissionalComHistorico = await request(app.getHttpServer())
+      .post('/profissionais')
+      .set(empresaHeader(empresaA))
+      .send({ nome: `Profissional com Histórico ${token}` })
+      .expect(201);
+    await criarAgendamento(
+      empresaA,
+      clienteA,
+      profissionalComHistorico.body.id,
+      [servicoCorte],
+      dataFutura(29, 10),
+    ).expect(201);
+    await request(app.getHttpServer())
+      .delete(`/profissionais/${profissionalComHistorico.body.id}`)
+      .set(empresaHeader(empresaA))
+      .expect(409);
+    await request(app.getHttpServer())
+      .patch(`/profissionais/${profissionalComHistorico.body.id}`)
+      .set(empresaHeader(empresaA))
+      .send({ ativo: false })
+      .expect(200)
+      .expect(({ body }) => expect(body.ativo).toBe(false));
+  });
+
   it('cadastra, edita e desativa serviços', async () => {
     const criado = await request(app.getHttpServer())
       .post('/servicos')
@@ -390,6 +468,35 @@ describe('Barbearia API (e2e, banco sistema_barbearia_test)', () => {
       .expect(400);
   });
 
+  it('exclui serviços não utilizados e protege os que fazem parte do histórico', async () => {
+    const servicoRemovivel = await request(app.getHttpServer())
+      .post('/servicos')
+      .set(empresaHeader(empresaA))
+      .send({ nome: `Serviço Removível ${token}`, preco: 15, duracaoMin: 15 })
+      .expect(201);
+    await request(app.getHttpServer())
+      .delete(`/servicos/${servicoRemovivel.body.id}`)
+      .set(empresaHeader(empresaA))
+      .expect(200);
+
+    const servicoUsado = await request(app.getHttpServer())
+      .post('/servicos')
+      .set(empresaHeader(empresaA))
+      .send({ nome: `Serviço Histórico ${token}`, preco: 20, duracaoMin: 20 })
+      .expect(201);
+    await criarAgendamento(
+      empresaA,
+      clienteA,
+      profissionalA,
+      [servicoUsado.body.id],
+      dataFutura(30, 10),
+    ).expect(201);
+    await request(app.getHttpServer())
+      .delete(`/servicos/${servicoUsado.body.id}`)
+      .set(empresaHeader(empresaA))
+      .expect(409);
+  });
+
   it('cria agendamento com múltiplos serviços, calcula duração e impede sobreposição', async () => {
     const inicio = dataFutura(15, 10);
     const criado = await criarAgendamento(
@@ -412,6 +519,69 @@ describe('Barbearia API (e2e, banco sistema_barbearia_test)', () => {
       [servicoCorte],
       new Date(inicio.getTime() + 30 * 60_000),
     ).expect(409);
+  });
+
+  it('edita data e serviços do agendamento e recalcula a duração', async () => {
+    const inicioOriginal = dataFutura(24, 10);
+    const criado = await criarAgendamento(
+      empresaA,
+      clienteA,
+      profissionalA,
+      [servicoCorte],
+      inicioOriginal,
+    ).expect(201);
+    const novoInicio = dataFutura(24, 12);
+
+    const atualizado = await request(app.getHttpServer())
+      .patch(`/agendamentos/${criado.body.id}`)
+      .set(empresaHeader(empresaA))
+      .send({ inicio: novoInicio.toISOString(), servicoIds: [servicoBarba] })
+      .expect(200);
+
+    expect(new Date(atualizado.body.inicio).toISOString()).toBe(novoInicio.toISOString());
+    expect(new Date(atualizado.body.fim).getTime() - new Date(atualizado.body.inicio).getTime())
+      .toBe(20 * 60_000);
+    expect(atualizado.body.servicos.map((item: { servicoId: number }) => item.servicoId))
+      .toEqual([servicoBarba]);
+  });
+
+  it('rejeita agendamentos fora da disponibilidade no cadastro e na edição', async () => {
+    await criarAgendamento(
+      empresaA,
+      clienteA,
+      profissionalA,
+      [servicoCorte],
+      dataFutura(31, 8, 30),
+    ).expect(400);
+
+    await criarAgendamento(
+      empresaA,
+      clienteA,
+      profissionalA,
+      [servicoCorte],
+      dataFutura(31, 9, 15),
+    ).expect(400);
+
+    await criarAgendamento(
+      empresaA,
+      clienteA,
+      profissionalA,
+      [servicoCorte, servicoBarba],
+      dataFutura(31, 17, 30),
+    ).expect(400);
+
+    const criado = await criarAgendamento(
+      empresaA,
+      clienteA,
+      profissionalA,
+      [servicoCorte],
+      dataFutura(31, 17, 30),
+    ).expect(201);
+    await request(app.getHttpServer())
+      .patch(`/agendamentos/${criado.body.id}`)
+      .set(empresaHeader(empresaA))
+      .send({ inicio: dataFutura(31, 18).toISOString() })
+      .expect(400);
   });
 
   it('permite apenas uma de duas reservas simultâneas para o mesmo horário', async () => {
@@ -477,13 +647,23 @@ describe('Barbearia API (e2e, banco sistema_barbearia_test)', () => {
 
   it('considera agendamentos que começaram antes do expediente ao calcular disponibilidade', async () => {
     const inicio = dataFutura(19, 8, 45);
-    await criarAgendamento(
-      empresaA,
-      clienteA,
-      profissionalA,
-      [servicoBarba],
-      inicio,
-    ).expect(201);
+    await prisma.agendamento.create({
+      data: {
+        empresaId: empresaA,
+        clienteId: clienteA,
+        profissionalId: profissionalA,
+        inicio,
+        fim: new Date(inicio.getTime() + 20 * 60_000),
+        servicos: {
+          create: {
+            servicoId: servicoBarba,
+            precoCobrado: 25,
+            nomeCobrado: `Barba ${token}`,
+            duracaoCobrada: 20,
+          },
+        },
+      },
+    });
 
     const disponibilidade = await request(app.getHttpServer())
       .get('/agendamentos/disponibilidade')
