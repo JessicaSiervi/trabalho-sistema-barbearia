@@ -6,6 +6,7 @@ import { AgendaQueryDto } from './dto/agenda-query.dto.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { EmpresasService } from '../empresas/empresas.service.js';
 import { Prisma } from '../generated/prisma/client.js';
+import { validarHorarioAgendamento } from './regras-agendamento.js';
 
 const DETALHES = {
   cliente: { select: { id: true, nome: true, telefone: true, cpf: true } },
@@ -76,6 +77,7 @@ export class AgendamentosService {
 
         const duracaoTotal = servicos.reduce((total, servico) => total + servico.duracaoMin, 0);
         const fim = new Date(inicio.getTime() + duracaoTotal * 60_000);
+        validarHorarioAgendamento(inicio, fim);
         await this.validarConflito(tx, empresaId, dto.profissionalId, inicio, fim);
 
         return tx.agendamento.create({
@@ -196,6 +198,7 @@ export class AgendamentosService {
           ? servicos.reduce((total, servico) => total + servico.duracaoMin, 0)
           : atual.servicos.reduce((total, item) => total + item.duracaoCobrada, 0);
         const fim = new Date(inicio.getTime() + duracaoTotal * 60_000);
+        validarHorarioAgendamento(inicio, fim);
         await this.validarConflito(tx, empresaId, profissionalId, inicio, fim, id);
 
         if (dto.servicoIds) {

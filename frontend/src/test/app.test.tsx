@@ -270,6 +270,15 @@ describe('seleção da empresa e navegação', () => {
     await user.click(screen.getByRole('link', { name: 'Clientes' }));
     expect(await screen.findByRole('heading', { name: 'Clientes' })).toBeInTheDocument();
     expect(sidebar).not.toHaveClass('sidebar-open');
+
+    await user.click(screen.getByRole('link', { name: 'Profissionais' }));
+    expect(await screen.findByRole('heading', { name: 'Profissionais' })).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Serviços' }));
+    expect(await screen.findByRole('heading', { name: 'Serviços' })).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Agendamentos' }));
+    expect(await screen.findByRole('heading', { name: 'Agendamentos' })).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Dashboard' }));
+    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
   });
 });
 
@@ -309,6 +318,21 @@ describe('dashboard e clientes', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Cliente cadastrado com sucesso.');
   });
 
+  it('rejeita telefone inválido sem enviar o formulário à API', async () => {
+    const user = userEvent.setup();
+    selecionarEmpresa();
+    renderApp('/app/clientes');
+    await user.click(await screen.findByRole('button', { name: 'Novo cliente' }));
+    await user.type(screen.getByLabelText('Nome completo *'), 'Cliente Inválido');
+    await user.type(screen.getByLabelText('Telefone com DDD *'), '123');
+    await user.click(screen.getByRole('button', { name: 'Salvar cliente' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Informe o telefone com DDD, somente números (10 ou 11 dígitos).',
+    );
+    expect(clientesApi.create).not.toHaveBeenCalled();
+  });
+
   it('edita o cliente selecionado e envia os dados alterados', async () => {
     const user = userEvent.setup();
     selecionarEmpresa();
@@ -342,6 +366,35 @@ describe('dashboard e clientes', () => {
 });
 
 describe('profissionais e serviços', () => {
+  it('cadastra um profissional', async () => {
+    const user = userEvent.setup();
+    selecionarEmpresa();
+    renderApp('/app/profissionais');
+    await user.click(await screen.findByRole('button', { name: 'Novo profissional' }));
+    await user.type(screen.getByLabelText('Nome *'), 'Profissional Novo');
+    await user.click(screen.getByRole('button', { name: 'Salvar profissional' }));
+
+    await waitFor(() => expect(profissionaisApi.create).toHaveBeenCalledWith('Profissional Novo'));
+    expect(await screen.findByRole('status')).toHaveTextContent('Profissional cadastrado.');
+  });
+
+  it('edita o nome de um profissional', async () => {
+    const user = userEvent.setup();
+    selecionarEmpresa();
+    renderApp('/app/profissionais');
+    const row = await screen.findByRole('row', { name: /Profissional Demonstração/ });
+    await user.click(within(row).getByRole('button', { name: 'Editar' }));
+    const nameInput = screen.getByLabelText('Nome *');
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Profissional Atualizado');
+    await user.click(screen.getByRole('button', { name: 'Salvar profissional' }));
+
+    await waitFor(() => expect(profissionaisApi.update).toHaveBeenCalledWith(profissional.id, {
+      nome: 'Profissional Atualizado',
+    }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Profissional atualizado.');
+  });
+
   it('lista profissionais e ativa um profissional inativo', async () => {
     const user = userEvent.setup();
     vi.mocked(profissionaisApi.list).mockResolvedValueOnce([profissionalInativo]);
@@ -394,6 +447,18 @@ describe('profissionais e serviços', () => {
       duracaoMin: 35,
     }));
   });
+
+  it('desativa serviço pela ação de gerenciamento', async () => {
+    const user = userEvent.setup();
+    selecionarEmpresa();
+    renderApp('/app/servicos');
+    const row = await screen.findByRole('row', { name: /Barba/ });
+
+    await user.click(within(row).getByRole('button', { name: 'Desativar' }));
+
+    await waitFor(() => expect(servicosApi.update).toHaveBeenCalledWith(servicoBarba.id, { ativo: false }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Serviço desativado.');
+  });
 });
 
 describe('agendamentos e integração de cabeçalho', () => {
@@ -424,6 +489,31 @@ describe('agendamentos e integração de cabeçalho', () => {
       servicoIds: [servicoBarba.id, servicoCorte.id],
       inicio: appointmentSlot,
     })));
+  });
+
+  it('edita o agendamento e envia o horário e os serviços atualizados', async () => {
+    const user = userEvent.setup();
+    vi.mocked(agendamentosApi.list).mockResolvedValue([agendamento]);
+    selecionarEmpresa();
+    renderApp('/app/agendamentos');
+    const row = await screen.findByRole('row', { name: /Cliente Demonstração/ });
+    await user.click(within(row).getByRole('button', { name: 'Editar' }));
+
+    await user.clear(screen.getByLabelText('Data *'));
+    await user.type(screen.getByLabelText('Data *'), appointmentSlot.slice(0, 10));
+    const availableSlot = await screen.findByRole('option', { name: '10:00' });
+    await user.selectOptions(screen.getByLabelText('Horário disponível *'), availableSlot);
+    await user.click(screen.getByRole('button', { name: 'Salvar alterações' }));
+
+    await waitFor(() => expect(agendamentosApi.update).toHaveBeenCalledWith(
+      agendamento.id,
+      expect.objectContaining({
+        clienteId: cliente.id,
+        profissionalId: profissional.id,
+        inicio: appointmentSlot,
+      }),
+    ));
+    expect(await screen.findByRole('status')).toHaveTextContent('Agendamento atualizado.');
   });
 
   it('mostra conflito HTTP 409 no formulário de agendamento', async () => {
